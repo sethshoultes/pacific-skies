@@ -78,3 +78,57 @@ input::placeholder { color: rgba(246, 236, 217, 0.45); }
   max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge); font-size: 14px;
 }
 .note[hidden] { display: none; }
+
+/* The flight log and settings: a page that scrolls, over the sky's own dusk. */
+html.page, html.page body { height: auto; min-height: 100%; overflow: auto; }
+html.page body {
+  touch-action: auto; user-select: auto; -webkit-user-select: auto;
+  background: linear-gradient(180deg, #171a36 0%, #353a6b 45%, #7a6f98 80%, #e0a57c 100%);
+}
+.sheet { max-width: 1040px; margin: 0 auto; padding: max(12px, env(safe-area-inset-top)) 16px 32px; }
+.sheet .top { display: flex; align-items: center; gap: 16px; min-height: 48px; margin-bottom: 8px; }
+.sheet .top a { min-height: 44px; display: inline-flex; align-items: center; }
+.sheet .brand { margin-right: auto; font: 700 20px Georgia, "Times New Roman", serif; color: var(--ink); text-decoration: none; letter-spacing: 0.04em; }
+.sheet h1 { font-size: clamp(32px, 8vw, 44px); margin: 4px 0 6px; }
+.sheet .who { margin: 0 0 18px; color: var(--dim); }
+.sheet .who b { color: var(--ink); }
+.panels { display: grid; gap: 14px; grid-template-columns: 1fr; }
+@media (min-width: 820px) { .panels { grid-template-columns: 1.1fr 1fr 0.9fr; align-items: start; } }
+.panel {
+  padding: 18px 18px 16px; background: var(--card); border: 1px solid var(--edge); border-radius: 14px;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.panel.narrow { max-width: 440px; }
+.panel h2 { font-size: 22px; margin: 0 0 12px; }
+.panel h3 { font: 600 13px system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 14px 0 6px; }
+.panel h2 + h3 { margin-top: 0; }
+.empty { color: var(--dim); font-style: italic; margin: 0; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 0; }
+.stats div { display: flex; flex-direction: column-reverse; padding: 8px 10px; border-radius: 10px; background: rgba(10, 12, 30, 0.35); }
+.stats dt { font-size: 12px; color: var(--dim); }
+.stats dd { margin: 0; font: 700 20px Georgia, serif; font-variant-numeric: tabular-nums; }
+.runs { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 13px; }
+.runs th { text-align: left; font-weight: 600; color: var(--dim); padding: 6px 4px; border-bottom: 1px solid var(--edge); }
+.runs td { padding: 6px 4px; border-bottom: 1px solid rgba(207, 233, 255, 0.1); font-variant-numeric: tabular-nums; }
+.ach { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ach li { display: flex; flex-direction: column; padding: 8px 10px 8px 34px; border-radius: 10px; position: relative; background: rgba(10, 12, 30, 0.35); opacity: 0.55; }
+.ach li::before { content: ""; position: absolute; left: 11px; top: 12px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--edge); }
+.ach li.got { opacity: 1; }
+.ach li.got::before { background: var(--warm); border-color: #ffe2b8; box-shadow: 0 0 10px rgba(255, 138, 92, 0.7); }
+.ach b { font-size: 14px; }
+.ach span { font-size: 12px; color: var(--dim); }
+.count { margin: 10px 0 0; font-size: 13px; color: var(--dim); text-align: right; }
+.board { list-style: none; margin: 0; padding: 0; }
+.board li { display: flex; gap: 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid rgba(207, 233, 255, 0.1); font-variant-numeric: tabular-nums; }
+.board .rank { width: 1.6em; color: var(--dim); }
+.board .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board .score { font-weight: 600; }
+.board li:first-child .name { color: #ffe2b8; }
+.back { text-align: center; margin: 22px 0 0; }
+a.button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 28px; border-radius: 10px;
+  background: var(--warm); color: #1d1326; font: 600 16px system-ui, sans-serif; text-decoration: none;
+}
+.sheet input[type="range"] { width: 100%; padding: 0; accent-color: var(--warm); }
+.sheet .field span { display: flex; justify-content: space-between; font-size: 14px; color: var(--ink); }
+#acct { margin-top: 10px; }

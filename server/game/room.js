@@ -1,14 +1,13 @@
 // A running flight: one Room per game. It owns the room lobby (roster, ready, countdown, chat, kick,
 // match type), then a match on the pure engine: each tick it gathers one Action per seat (humans
-// send theirs over the socket, AI seats ask the pilot) and steps the match. It also owns the
-// stats/achievement hooks that fire as players play.
+// send theirs over the socket, AI seats ask the pilot) and steps the match. Each player's page keeps
+// its own record from the snapshots' events and sends it to the arcade (client/arcade.js).
 import crypto from 'node:crypto';
 import { createMatch, step, observe, isOver, isAction, legalActions } from '../../shared/engine/index.js';
 import { TICK_RATE } from '../../shared/engine/rules.js';
 import { pilotAction, LEVELS } from '../../shared/ai/pilot.js';
 import { MAX_PLAYERS } from '../../shared/constants.js';
 import { buildStages } from './stages.js';
-import * as stats from '../stats.js';
 
 const AWAY_GRACE_MS = 30000;   // how long a disconnected player's slot is held before a real leave
 const COUNTDOWN_SECONDS = 5;   // auto-start countdown once everyone readies up
@@ -38,14 +37,14 @@ export class Room {
     this.isPublic = isPublic;
     this.onEmpty = onEmpty || (() => {});
     // Fired exactly once, right as the match actually starts -- whether from an explicit start or
-    // the ready-countdown auto-start -- so callers (telemetry) see every game start.
+    // the ready-countdown auto-start -- so a caller sees every game start.
     this.onStart = onStart || (() => {});
     this.stageCount = stageCount;
     this.tickMs = tickMs;
     this.state = 'lobby'; // 'lobby' | 'starting' | 'playing' | 'over'
     this.type = 'coop';
     this.level = 'medium';
-    this.clients = new Map(); // pid -> { ws, user, name, ready, away, guestId, resumeToken }
+    this.clients = new Map(); // pid -> { ws, name, ready, away, guestId, resumeToken }
     this.countdown = null;
     this.tickTimer = null;
     this.startedAt = null;
@@ -60,9 +59,6 @@ export class Room {
     this.scoreBase = [];  // per seat: score banked from earlier credits
     this.result = null;   // 'won' | 'over' once state === 'over'
     this.continuesUsed = 0;
-    this.stagesClearedRun = 0;
-    this.hitThisStage = [];
-    this._telemetryHooked = false;
   }
 
   get continuesLeft() { return Math.max(0, MAX_CONTINUES - this.continuesUsed); }
@@ -104,7 +100,7 @@ export class Room {
     return this.built;
   }
 
-  join(ws, { pid, user, name, guestId }) {
+  join(ws, { pid, name, guestId }) {
     // Once a match is under way only a player already in the room (reconnecting) may join again.
     if (this.state !== 'lobby' && !this.clients.has(pid)) throw new Error('Game already in progress');
     if (this.full && !this.clients.has(pid)) throw new Error('Room is full');
@@ -113,13 +109,13 @@ export class Room {
     const existing = this.clients.get(pid);
     if (existing && existing.awayTimer) clearTimeout(existing.awayTimer);
     // guestId is client-controlled (the WS join message), so it must never be stored as-is: cap
-    // its length and charset, and ignore it entirely for a logged-in user.
-    const suppliedGuestId = !user && typeof guestId === 'string' ? guestId.slice(0, 64).replace(/[^A-Za-z0-9_-]/g, '') : '';
-    const finalGuestId = suppliedGuestId || (user ? null : crypto.randomBytes(4).toString('hex'));
+    // its length and charset.
+    const suppliedGuestId = typeof guestId === 'string' ? guestId.slice(0, 64).replace(/[^A-Za-z0-9_-]/g, '') : '';
+    const finalGuestId = suppliedGuestId || crypto.randomBytes(4).toString('hex');
     // resumeToken is a private secret handed only to this client, distinct from `pid` -- pid is
     // shared with every player in the room, so it must never itself be usable to resume a slot.
     const resumeToken = crypto.randomBytes(16).toString('hex');
-    this.clients.set(pid, { ws, user: user || null, name, ready: false, away: false, awayTimer: null, guestId: finalGuestId, resumeToken });
+    this.clients.set(pid, { ws, name, ready: false, away: false, awayTimer: null, guestId: finalGuestId, resumeToken });
     this._build();
     this.sendTo(pid, { t: 'joined', room: this.info(), pid, you: { name }, resumeToken });
     this.broadcast({ t: 'roster', room: this.info() });
@@ -235,7 +231,6 @@ export class Room {
     this.match = createMatch({ seed: `${this.seed}:${this.continuesUsed}`, stages, seats: this.seats.length });
     this.inputs = this.seats.map(() => ({ ...IDLE }));
     this.held = this.seats.map(() => ({ ...IDLE }));
-    this.hitThisStage = this.seats.map(() => false);
     this.state = 'playing';
     this.broadcast(this._startMsg());
     this.tickTimer = setInterval(() => this._tick(), this.tickMs);
@@ -286,49 +281,10 @@ export class Room {
   _tick() {
     const r = step(this.match, this.actionsFor());
     this.match = r.state;
-    this._onEvents(r.events);
     for (const [pid, c] of this.clients) {
       if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify({ t: 'snap', s: this.snapshot(this.seatOf(pid)), ev: r.events }));
     }
     if (isOver(this.match)) this._endGame(this.match.phase);
-  }
-
-  _user(seat) {
-    const s = this.seats[seat];
-    return s?.kind === 'human' ? this.clients.get(s.pid)?.user ?? null : null;
-  }
-
-  _accountSeats() { return this.seats.map((s, i) => i).filter((i) => this._user(i)); }
-
-  _award(seat, fresh) {
-    for (const a of fresh) this.sendTo(this.seats[seat].pid, { t: 'achievement', achievement: a });
-  }
-
-  _onEvents(events) {
-    for (const ev of events) {
-      const user = Number.isInteger(ev.seat) ? this._user(ev.seat) : null;
-      if (ev.t === 'kill' && user) {
-        this._award(ev.seat, stats.bump(user.id, 'kills', 1));
-        if (ev.kind === 'heavy') this._award(ev.seat, stats.bump(user.id, 'thunderheads', 1));
-      } else if (ev.t === 'dash' && user) {
-        this._award(ev.seat, stats.bump(user.id, 'dashes', 1));
-      } else if (ev.t === 'death') {
-        this.hitThisStage[ev.seat] = true;
-      } else if (ev.t === 'boss-down') {
-        for (const i of this._accountSeats()) this._award(i, stats.bump(this._user(i).id, 'bosses', 1));
-      } else if (ev.t === 'stage-clear') {
-        this.stagesClearedRun++;
-        const together = this.seats.length > 1 && MATCH_TYPES[this.type].scoring === 'team';
-        for (const i of this._accountSeats()) {
-          const id = this._user(i).id;
-          this._award(i, stats.raise(id, 'stages_cleared_run_max', this.stagesClearedRun));
-          this._award(i, stats.raise(id, 'deepest_stage', this.offset + ev.stage + 1));
-          if (together) this._award(i, stats.bump(id, 'coop_stage_clears', 1));
-          if (!this.hitThisStage[i]) this._award(i, stats.bump(id, 'untouched_stages', 1));
-        }
-        this.hitThisStage = this.seats.map(() => false);
-      }
-    }
   }
 
   /** A continue after the kites are lost: any player in the room may take it; a fresh match starts
@@ -341,7 +297,6 @@ export class Room {
     this.offset += this.match.stageIndex;
     this.continuesUsed++;
     this.result = null;
-    for (const i of this._accountSeats()) this._award(i, stats.bump(this._user(i).id, 'continues', 1));
     this.broadcast({ t: 'continued', by: pid, continuesLeft: this.continuesLeft });
     this._newMatch();
     return true;
@@ -354,15 +309,6 @@ export class Room {
     if (this.tickTimer) { clearInterval(this.tickTimer); this.tickTimer = null; }
     const scores = this.match.pilots.map((p, i) => this.scoreBase[i] + p.score);
     const stage = this.offset + this.match.stageIndex + 1;
-    for (const i of this._accountSeats()) {
-      const p = this.match.pilots[i];
-      // A credit that ended with nothing to show would only clutter the boards with zero rows.
-      if (scores[i] === 0 && p.kills === 0) continue;
-      stats.recordRun(this._user(i).id, {
-        score: scores[i], stageReached: stage, kills: p.kills,
-        seconds: Math.round(this.match.tick / TICK_RATE), mode: this.type,
-      });
-    }
     this.broadcast({
       t: 'gameover', result, type: this.type, scores, stage, stageCount: this.stages.length,
       continuesLeft: result === 'over' ? this.continuesLeft : 0,

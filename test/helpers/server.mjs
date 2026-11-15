@@ -1,5 +1,5 @@
 // Shared spawner for the integration tests that boot the real server (server/index.js) as a
-// child process against a fresh temp DATA_DIR and free port.
+// child process on a free port.
 //
 // This centralizes a fix for a bug that used to be copy-pasted independently into ~7 test files:
 // each test created its exit-tracking promise once at spawn time (`once(child, 'exit')`), raced
@@ -11,8 +11,6 @@
 // promise everywhere (including stop()) rather than ever re-subscribing to 'exit'.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -68,7 +66,7 @@ export async function waitExit(child, exited, timeoutMs = 10_000) {
 }
 
 /**
- * Spawn server/index.js on a free port against a fresh temp DATA_DIR, and wait until it is either
+ * Spawn server/index.js on a free port, and wait until it is either
  * ready to serve requests or has exited early (whichever comes first) before resolving.
  *
  * @param {object} [opts]
@@ -76,17 +74,16 @@ export async function waitExit(child, exited, timeoutMs = 10_000) {
  *   (e.g. `{ SKIES_DEBUG: '1' }`, `{ SKIES_ADMINS: 'boss' }`).
  * @param {number} [opts.timeoutMs] readiness timeout in ms (default 20s).
  * @returns {Promise<{
- *   baseUrl: string, port: number, pid: number, dataDir: string,
+ *   baseUrl: string, port: number, pid: number,
  *   exitCode: number|null, output: () => string, stop: () => Promise<void>,
  * }>}
  */
 export async function startServer({ env = {}, timeoutMs = 20_000 } = {}) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'skies-test-'));
   const port = await findFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', 'server/index.js'], {
+  const child = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, ...env },
+    env: { ...process.env, PORT: String(port), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -103,7 +100,6 @@ export async function startServer({ env = {}, timeoutMs = 20_000 } = {}) {
     stopped = true;
     if (child.exitCode === null && child.pid) { try { process.kill(child.pid, 'SIGTERM'); } catch {} }
     await waitExit(child, exited);
-    await rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }
 
   try {
@@ -120,7 +116,6 @@ export async function startServer({ env = {}, timeoutMs = 20_000 } = {}) {
     baseUrl,
     port,
     pid: child.pid,
-    dataDir,
     get exitCode() { return child.exitCode; },
     output: () => out,
     stop,

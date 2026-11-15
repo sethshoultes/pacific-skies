@@ -24,10 +24,9 @@ git reset -q --hard "origin/$BRANCH"
 npm ci --omit=dev 2>&1 | tail -1
 
 # Behind Cloudflare and nginx every player arrives from 127.0.0.1; the caps need the real address (lead, 2026-11-15).
-export PORT DATA_DIR="$HOME/data" TRUST_PROXY=1
-mkdir -p "$DATA_DIR"
+export PORT TRUST_PROXY=1
 pm2 restart pacific-skies --update-env >/dev/null 2>&1 \
-  || pm2 start server/index.js --name pacific-skies --node-args="--no-warnings=ExperimentalWarning" >/dev/null
+  || pm2 start server/index.js --name pacific-skies >/dev/null
 pm2 save >/dev/null
 
 for _ in $(seq 1 20); do

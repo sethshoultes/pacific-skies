@@ -7,8 +7,8 @@ test('static server rejects path traversal attempts', async (t) => {
   t.after(() => server.stop());
 
   const attempts = [
-    '/../server/db.js',
-    '/..%2f..%2fserver/db.js',
+    '/../server/index.js',
+    '/..%2f..%2fserver/index.js',
     '/shared/../../server/index.js',
     '/shared/..%2f..%2fserver%2findex.js',
   ];
@@ -63,9 +63,9 @@ test('POST body over the size cap is rejected', async (t) => {
   // server/index.js), so the client either sees a non-200 response or the request itself
   // aborts -- both are the expected "rejected" outcome, never a successful 200.
   try {
-    const res = await fetch(server.baseUrl + '/api/telemetry', {
+    const res = await fetch(server.baseUrl + '/api/rooms', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'pageview', data: { huge } }),
+      body: JSON.stringify({ name: huge }),
     });
     assert.notEqual(res.status, 200);
   } catch (e) {

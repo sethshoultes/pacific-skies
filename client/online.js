@@ -1,6 +1,5 @@
 // Squallkite online: the room socket and the room-lobby card. The server owns the match; this file
 // sends a join and Actions, and hands every server message to `on[msg.t]` for main.js to show.
-import { token } from './common.js';
 
 const RESUME_KEY = 'stormglass.resume';
 const NAME_KEY = 'stormglass.callsign';
@@ -34,7 +33,7 @@ export function createOnline(on) {
     leaving = false;
     if (ws) { ws.onclose = null; ws.close(); }
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-    ws.onopen = () => send({ ...join, t: 'join', token: token() });
+    ws.onopen = () => send({ ...join, t: 'join' });
     ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
       if (m.t === 'joined') {

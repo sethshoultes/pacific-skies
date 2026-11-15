@@ -5,16 +5,17 @@
 //
 // Set E2E_BASE_URL to point the whole sweep at an already-running server (e.g. the live site)
 // instead of spawning one locally. Set E2E_SHOTS to a directory to save screenshots of the room
-// lobby and the co-op match at 390 and 1280 wide (skies-s3-{lobby,coop}-{390,1280}.png).
+// lobby and the co-op match at 390 and 1280 wide (skies-s3-{lobby,coop}-{390,1280}.png), and of the
+// flight log signed out and signed in on a stub arcade (skies-s4-dash-{out,in}-{390,1280}.png).
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { stubAnalytics } from './stub-analytics.mjs';
+import { stubNetwork, ARCADE_URL } from './stub-network.mjs';
+import { createStubArcade } from './helpers/stub-arcade.mjs';
 
 function log(msg) { console.log(`[e2e] ${msg}`); }
 
@@ -56,7 +57,6 @@ async function main() {
   const external = Boolean(externalBaseUrl);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-  let dataDir = null;
   let server = null;
   let serverExit = null;
   let serverOutput = '';
@@ -65,13 +65,12 @@ async function main() {
   if (external) {
     baseUrl = externalBaseUrl;
   } else {
-    dataDir = await mkdtemp(path.join(tmpdir(), 'pacific-skies-e2e-'));
     const port = await findFreePort();
     baseUrl = `http://127.0.0.1:${port}`;
     log(`starting server on ${baseUrl}`);
-    server = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', 'server/index.js'], {
+    server = spawn(process.execPath, ['server/index.js'], {
       cwd: root,
-      env: { ...process.env, PORT: String(port), DATA_DIR: dataDir },
+      env: { ...process.env, PORT: String(port) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     server.stdout.on('data', (d) => { serverOutput += d.toString(); });
@@ -80,13 +79,13 @@ async function main() {
   }
   const shots = process.env.E2E_SHOTS || null;
   const WIDTHS = [[390, 844], [1280, 800]];
-  async function shoot(page, name) {
+  async function shoot(page, name, fullPage = false) {
     if (!shots) return;
     for (const [width, height] of WIDTHS) {
       await page.setViewportSize({ width, height });
       await page.waitForTimeout(400);
-      const file = path.join(shots, `skies-s3-${name}-${width}.png`);
-      await page.screenshot({ path: file });
+      const file = path.join(shots, `skies-${name}-${width}.png`);
+      await page.screenshot({ path: file, fullPage });
       if (!(await stat(file)).size) throw new Error(`empty screenshot ${file}`);
       log(`saved ${file}`);
     }
@@ -108,8 +107,8 @@ async function main() {
     log('server is listening');
 
     const launch = () => chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--mute-audio'] });
-    browserA = stubAnalytics(await launch());
-    browserB = stubAnalytics(await launch());
+    browserA = stubNetwork(await launch());
+    browserB = stubNetwork(await launch());
     const muted = (ctx) => ctx.addInitScript(() => { try { localStorage.setItem('stormglass.mute', '1'); } catch {} });
     const ctxA = await browserA.newContext({ viewport: { width: 1280, height: 800 } });
     const ctxB = await browserB.newContext({ viewport: { width: 1280, height: 800 } });
@@ -143,7 +142,7 @@ async function main() {
     if (!(await pageB.isDisabled('#rs-type'))) throw new Error('the guest can change the match type');
     await pageA.selectOption('#rs-type', 'coop');
     await pageB.waitForFunction(() => document.querySelector('#rs-type').value === 'coop', null, { timeout: 10_000 });
-    await shoot(pageA, 'lobby');
+    await shoot(pageA, 's3-lobby');
 
     log('both players ready up, the countdown starts the match');
     await pageB.click('#rs-ready');
@@ -162,7 +161,7 @@ async function main() {
     await pageB.waitForTimeout(1500);
     log('player B resumed the live match via the stored resume token');
 
-    await shoot(pageA, 'coop');
+    await shoot(pageA, 's3-coop');
     await pageA.keyboard.up('Space');
 
     if (pageErrors.length) throw new Error(`page errors:\n${pageErrors.join('\n')}`);
@@ -170,6 +169,31 @@ async function main() {
     log('checking dashboard and settings pages');
     await pageA.goto(baseUrl + '/dashboard.html', { waitUntil: 'load' });
     await pageA.waitForSelector('.panel', { timeout: 10_000 });
+    if (!(await pageA.textContent('#dash')).includes('Sign in on the arcade')) throw new Error('signed out, the flight log must link to the arcade');
+    await shoot(pageA, 's4-dash-out', true);
+
+    log('the flight log signed in, on a stub arcade');
+    const ctxIn = await browserA.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctxIn.route(ARCADE_URL, createStubArcade({
+      handle: 'Raven',
+      save: {
+        v: 1, stats: { runs: 14, kills: 312, thunderheads: 11, dashes: 64, untouched: 5, bosses: 6, together: 3, continues: 2 },
+        best: { score: 48_250, stage: 6, streak: 4 }, got: [],
+        recent: [{ score: 48_250, stage: 6, type: 'wingman', result: 'win' }, { score: 21_400, stage: 3, type: 'solo', result: 'loss' }, { score: 30_900, stage: 4, type: 'race', result: 'draw' }],
+      },
+      earned: ['first-spark', 'stormbreaker', 'thunder-tamer', 'slipstream', 'untouchable', 'dreadnought-down', 'wingman', 'into-the-squall', 'eye-of-the-storm'],
+      boards: {
+        'best-score': [['Kestrel', 61_300], ['Raven', 48_250], ['Gullwing', 39_800], ['Moth', 31_050], ['Larkspur', 22_400]].map(([name, score], i) => ({ rank: i + 1, name, score, at: '2026-11-14T00:00:00Z' })),
+        'deepest-stage': [['Kestrel', 6], ['Raven', 6], ['Moth', 5], ['Gullwing', 4]].map(([name, score], i) => ({ rank: i + 1, name, score, at: '2026-11-14T00:00:00Z' })),
+      },
+    }).route);
+    const pageIn = await ctxIn.newPage();
+    pageIn.on('pageerror', (err) => pageErrors.push(String(err && err.stack || err)));
+    await pageIn.goto(baseUrl + '/dashboard.html', { waitUntil: 'load' });
+    await pageIn.waitForSelector('.panel', { timeout: 10_000 });
+    if (!(await pageIn.textContent('#dash')).includes('Flying as Raven')) throw new Error('signed in, the flight log must name the player');
+    await shoot(pageIn, 's4-dash-in', true);
+    if (pageErrors.length) throw new Error(`page errors:\n${pageErrors.join('\n')}`);
     await pageA.goto(baseUrl + '/settings.html', { waitUntil: 'load' });
     await pageA.waitForSelector('#s-master', { timeout: 10_000 });
 
@@ -182,7 +206,6 @@ async function main() {
     if (browserA) await browserA.close().catch(() => {});
     if (browserB) await browserB.close().catch(() => {});
     if (server) await stopServer(server, serverExit);
-    if (dataDir) await rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }
 
   process.exit(failed ? 1 : 0);
