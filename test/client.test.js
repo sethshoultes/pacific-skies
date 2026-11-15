@@ -39,7 +39,7 @@ function midStage() {
 test('banned names appear nowhere in client/, server/ or shared/', () => {
   const banned = /\b(1942|Capcom|P-38|Ayako|Tokyo|Midway|Super Ace|POW|Insert Coin)\b/;
   const files = ['client', 'server', 'shared'].flatMap(filesUnder);
-  assert.ok(files.length >= 30, files.join());
+  assert.ok(files.length >= 25, files.join());
   for (const f of files) assert.doesNotMatch(read(f), banned, f);
 });
 
@@ -97,4 +97,13 @@ test('input: vectors and keys map to the eight moves, fire and a legal-only dash
   assert.deepEqual(dragToAction(p, { x: 100, y: 60 }, false, true), { move: 1, fire: true, dash: false });
   assert.deepEqual(dragToAction(p, { x: 101, y: 101 }, true, true), { move: 0, fire: true, dash: true });
   assert.equal(dragToAction(p, { x: 140, y: 100 }, true, false).dash, false);
+});
+
+test('the game keeps no accounts of its own: no node:sqlite, no auth.js, no /api/register', () => {
+  const files = ['client', 'server', 'shared'].flatMap(filesUnder);
+  assert.ok(files.some((f) => f === 'server/index.js'), 'control: the server is in the sweep');
+  for (const f of [...files, 'package.json', 'README.md']) assert.doesNotMatch(read(f), /node:sqlite|auth\.js|\/api\/register/, f);
+  for (const f of ['server/auth.js', 'server/db.js', 'server/stats.js', 'server/account.js', 'server/admin.js', 'server/telemetry.js', 'client/admin.html', 'client/common.js']) {
+    assert.throws(() => read(f), /ENOENT/, `${f} is gone`);
+  }
 });

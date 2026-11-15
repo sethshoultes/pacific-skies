@@ -5,13 +5,13 @@
   "type": "module",
   "main": "server/index.js",
   "scripts": {
-    "start": "node --no-warnings=ExperimentalWarning server/index.js",
-    "dev": "node --no-warnings=ExperimentalWarning --watch server/index.js",
-    "test": "node --no-warnings=ExperimentalWarning --test \"test/**/*.test.js\"",
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test \"test/**/*.test.js\"",
     "smoke": "node test/smoke.mjs",
     "e2e": "node test/e2e.mjs"
   },
-  "engines": { "node": ">=22.5" },
+  "engines": { "node": ">=22" },
   "dependencies": {
     "ws": "^8.18.0"
   },

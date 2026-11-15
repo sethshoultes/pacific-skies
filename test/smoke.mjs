@@ -4,13 +4,11 @@
 // of live online flight, and checks the static pages are clean. Not a node:test file, run via `npm run smoke`.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { stubAnalytics } from './stub-analytics.mjs';
+import { stubNetwork, ARCADE_URL } from './stub-network.mjs';
 
 function log(msg) { console.log(`[smoke] ${msg}`); }
 
@@ -49,15 +47,14 @@ async function stopServer(server, serverExit, timeoutMs = 5000) {
 }
 
 async function main() {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'pacific-skies-smoke-'));
   const port = await findFreePort();
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  log(`starting server on ${baseUrl} (DATA_DIR=${dataDir})`);
-  const server = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', 'server/index.js'], {
+  log(`starting server on ${baseUrl}`);
+  const server = spawn(process.execPath, ['server/index.js'], {
     cwd: root,
-    env: { ...process.env, PORT: String(port), DATA_DIR: dataDir },
+    env: { ...process.env, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let serverOutput = '';
@@ -75,14 +72,15 @@ async function main() {
     log('server is listening');
 
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--mute-audio'] });
-    stubAnalytics(browser);
+    stubNetwork(browser);
     const page = await browser.newPage();
 
     const pageErrors = [];
     const consoleErrors = [];
     const failedRequests = [];
     page.on('pageerror', (err) => pageErrors.push(String(err && err.stack || err)));
-    page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    // A signed-out player's GET /api/v1/me is a 404 by the arcade's protocol, which Chromium logs as a resource error.
+    page.on('console', (msg) => { if (msg.type() === 'error' && !ARCADE_URL.test(msg.location()?.url ?? '')) consoleErrors.push(msg.text()); });
     page.on('requestfailed', (req) => {
       const errorText = req.failure()?.errorText || 'failed';
       if (errorText === 'net::ERR_ABORTED') return;
@@ -141,7 +139,6 @@ async function main() {
   } finally {
     if (browser) await browser.close().catch(() => {});
     await stopServer(server, serverExit);
-    await rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }
 
   process.exit(failed ? 1 : 0);

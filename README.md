@@ -17,7 +17,25 @@ npm run smoke        # Playwright: a solo flight, quick play, a few seconds of o
 npm run e2e          # Playwright: two browsers in one co-op room, a mid-match resume, dashboard/settings
 ```
 
-Requires Node.js 22.5+ (uses the built-in `node:sqlite`). Data lives in `./data/pacific-skies.sqlite`.
+Requires Node.js 22+. The server keeps no database.
+
+## Players and saves: the arcade
+
+Who a player is, their save, achievements and leaderboards all live on the arcade
+(`https://arcade.adventurebuildr.com`, its `docs/design/progress-hub/PROTOCOL.md`); this game has no
+accounts or passwords of its own. `client/arcade.js` calls it with the arcade's cookie
+(`credentials: 'include'`), every call giving up after 4 s:
+
+- `GET /api/v1/me` says whether the player has signed in on the arcade. Signed out, play is the
+  same and the record stays in this browser; the title card and the flight log link to the arcade.
+- The save (`{v:1, stats, best, got, recent}`, always under 4 KB, rebuilt by `norm()` from anything
+  it is handed) is kept in `localStorage` and copied to `GET/PUT /api/v1/me/saves/pacific-skies` at
+  each run's end and at pagehide, never on a timer.
+- Each match a signed-in player flies sends `started`, then `finished`, then a `score` on each
+  board (`best-score`, `deepest-stage`) and any new `achievement`, with its `match_type`; a match
+  left early is `finished` as `abandoned` and carries nothing. The boards and achievements are the
+  arcade manifest's (`games/pacific-skies.yaml` in the arcade repo); `shared/achievements.js` holds
+  the same catalogue for the game.
 
 ## Controls
 
@@ -44,8 +62,9 @@ Requires Node.js 22.5+ (uses the built-in `node:sqlite`). Data lives in `./data/
 
 ## Architecture
 
-Node 22 ESM, no build step, `ws` for the WebSocket protocol and `node:sqlite` for storage. The
-server runs each room's match on the engine at 30 Hz; players send Actions and draw snapshots.
+Node 22 ESM, no build step, `ws` for the WebSocket protocol, no database. The server runs each
+room's match on the engine at 30 Hz; players send Actions and draw snapshots, and each page keeps
+its own seat's record from the snapshots' events.
 
 ```
 shared/
@@ -53,7 +72,7 @@ shared/
                     seeded RNG in the state, no clock
   ai/               the pilot (easy/medium/hard by look-ahead), headless AI vs AI, and the stage
                     builder (draftStage, checkStage by bot runs, buildStage)
-  achievements.js   achievement catalogue
+  achievements.js   the achievement catalogue (keys and titles as in the arcade manifest)
   constants.js      MAX_PLAYERS
 server/
   index.js          static files + REST API (/api/*) + WebSocket protocol (/ws) and its caps
@@ -62,15 +81,19 @@ server/
                     on the engine with one Action per seat a tick; AI seats ask the pilot
     lobby.js        room registry: create/find/list, quick play, room caps
     stages.js       one worker thread (build-worker.js) builds every room's stages off the tick loop
-  db.js, auth.js, stats.js, account.js, admin.js, telemetry.js, log.js, client-ip.js, ws-heartbeat.js
+  log.js, client-ip.js, ws-heartbeat.js
 client/
   index.html, main.js  the page: title, offline solo/watch, the online room lobby and match
   online.js         the room socket and the room-lobby card
   render.js         draws a frame from match state (painterly sky, kites, drones, dreadnoughts)
   input.js, audio.js, lore.js, build-worker.js, stormglass.css
-  dashboard, settings, admin (+ common.js, style.css)  accounts, stats and achievements
+  arcade.js         the arcade: the player, the save and its sync, each match's events
+  progress.js       one run's tally from the engine's events, and how it folds into the save
+  dashboard.*, dash-view.js  the flight log: the save, achievements and leaderboards from the arcade
+  settings.*        the volume, kept in this browser
 test/
-  helpers/server.mjs  boots the real server against a fresh temp DATA_DIR
+  helpers/server.mjs  boots the real server on a free port
+  helpers/stub-arcade.mjs  the arcade's API in memory, for the tests and the Playwright passes
   *.test.js           node:test suites
   smoke.mjs, e2e.mjs  Playwright passes (E2E_SHOTS=<dir> saves lobby and co-op screenshots)
 ```
@@ -82,7 +105,7 @@ Client to server: `join` (`name`, `create`, `roomId`, `resumePid` + `resume`), `
 be in `legalActions` for the sender's seat right now), `chat`, `kick`, `continue`, `leave`. Anything
 else is refused. Server to client: `joined`, `roster`, `countdown`, `starting`, `start` (stages and
 seats), `snap` (the seat's `observe()` snapshot, rounded, plus the tick's events), `gameover`,
-`continued`, `chat`, `achievement`, `kicked`, `error`.
+`continued`, `chat`, `kicked`, `error`.
 
 `SKIES_STAGES` (stages per match, default 6) and `SKIES_TICK_MS` (default 1000/30) shorten matches
 for `test/rooms-ws.test.js`. Health endpoint `GET /api/health`. `TRUST_PROXY=1` honours
@@ -100,16 +123,15 @@ on the target host if present.
 Nothing is live until the three deploy secrets exist, so in order:
 
 1. On the CloudPanel host, create a Node.js site for the game's domain, clone this repo into its
-   `htdocs/<domain>` directory as the site user, and install Node 22.5+ (nvm is picked up by the
+   `htdocs/<domain>` directory as the site user, and install Node 22+ (nvm is picked up by the
    deploy script if present) plus `pm2` (`npm i -g pm2`).
 2. Copy or symlink `deploy/deploy-cloudpanel.sh` to `$HOME/deploy.sh` for that user and run it once
    by hand: it does `npm ci --omit=dev`, starts the `pacific-skies` pm2 process on `PORT` (default
-   3001) with `DATA_DIR=$HOME/data`, and polls `/api/health` until it answers. Run `pm2 startup` so
+   3001), and polls `/api/health` until it answers. Run `pm2 startup` so
    the process survives a reboot.
 3. Point the CloudPanel site's reverse proxy at `127.0.0.1:3001` (WebSockets on `/ws` must be
    proxied too -- CloudPanel's Node.js site template already does this) and set `TRUST_PROXY=1` in
-   the pm2 environment so rate limits see real client IPs. Set `SKIES_ADMINS` to the usernames that
-   should see the admin dashboard; with it unset, nobody is an admin.
+   the pm2 environment so rate limits see real client IPs.
 4. In the GitHub repo settings add the secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (and
    `DEPLOY_PORT` if SSH isn't on 22). From then on every push to `main` that passes the unit tests
    redeploys; `workflow_dispatch` on the Deploy workflow deploys any branch on demand.
@@ -119,10 +141,9 @@ Nothing is live until the three deploy secrets exist, so in order:
 
 The app runs as a plain Node.js site under `pm2` (no Docker). `deploy/deploy-cloudpanel.sh`:
 pulls the target branch, `npm ci --omit=dev`, and restarts (or starts) the `pacific-skies` pm2
-process with `PORT` and `DATA_DIR=$HOME/data` set, then polls `/api/health` until it's up. Point
+process with `PORT` set, then polls `/api/health` until it's up. Point
 CloudPanel's Node.js site at this repo, set up a symlink or copy of the script at `$HOME/deploy.sh`
 on the server (or let the deploy workflow fall back to `deploy/deploy-cloudpanel.sh` directly),
 and add the SSH secrets above to enable auto-deploy on push to `main`.
 
-The app listens on `PORT` (default 3001, to avoid clashing with anything else running locally)
-and stores its SQLite database under `DATA_DIR` (default `./data`).
+The app listens on `PORT` (default 3001, to avoid clashing with anything else running locally).
