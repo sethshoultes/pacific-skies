@@ -1,27 +1,22 @@
-// Achievement catalogue + unlock-checking. A stat crossing a threshold (or a one-shot event bumping
-// a counter to >=1) unlocks an achievement.
+// The achievement catalogue. The keys and titles are the ones in the arcade manifest
+// (games/<slug>.yaml), which is what the arcade accepts; `stat` and `threshold` say when the game
+// unlocks one, read from the player's save (client/arcade.js): a counter in `stats`, or a best in `best`.
 export const ACHIEVEMENTS = [
-  { id: 'first_kill', name: 'First Spark', desc: 'Bring down your first drone.', stat: 'kills', threshold: 1 },
-  { id: 'ace', name: 'Stormbreaker', desc: 'Bring down 100 drones.', stat: 'kills', threshold: 100 },
-  { id: 'thunder_tamer', name: 'Thunder Tamer', desc: 'Bring down 10 thunderheads.', stat: 'thunderheads', threshold: 10 },
-  { id: 'slipstream', name: 'Slipstream', desc: 'Dash 50 times.', stat: 'dashes', threshold: 50 },
-  { id: 'untouchable', name: 'Untouchable', desc: 'Clear a stage without being hit.', stat: 'untouched_stages', threshold: 1 },
-  { id: 'dreadnought_down', name: 'Dreadnought Down', desc: 'Bring down your first dreadnought.', stat: 'bosses', threshold: 1 },
-  { id: 'wingman', name: 'Wingman', desc: 'Clear a stage flying together, with a friend or an AI wingman.', stat: 'coop_stage_clears', threshold: 1 },
-  { id: 'every_storm', name: 'Every Storm Sealed', desc: 'Clear six stages in a single run.', stat: 'stages_cleared_run_max', threshold: 6 },
-  { id: 'second_wind', name: 'Second Wind', desc: 'Take a continue.', stat: 'continues', threshold: 1 },
-  { id: 'into_the_squall', name: 'Into the Squall', desc: 'Reach stage 3.', stat: 'deepest_stage', threshold: 3 },
-  { id: 'eye_of_the_storm', name: 'Eye of the Storm', desc: 'Reach stage 6.', stat: 'deepest_stage', threshold: 6 },
+  { key: 'first-spark', title: 'First Spark', description: 'Bring down your first drone.', stat: 'kills', threshold: 1 },
+  { key: 'stormbreaker', title: 'Stormbreaker', description: 'Bring down 100 drones.', stat: 'kills', threshold: 100 },
+  { key: 'thunder-tamer', title: 'Thunder Tamer', description: 'Bring down 10 thunderheads.', stat: 'thunderheads', threshold: 10 },
+  { key: 'slipstream', title: 'Slipstream', description: 'Dash 50 times.', stat: 'dashes', threshold: 50 },
+  { key: 'untouchable', title: 'Untouchable', description: 'Clear a stage without being hit.', stat: 'untouched', threshold: 1 },
+  { key: 'dreadnought-down', title: 'Dreadnought Down', description: 'Bring down your first dreadnought.', stat: 'bosses', threshold: 1 },
+  { key: 'wingman', title: 'Wingman', description: 'Clear a stage flying together, with a friend or an AI wingman.', stat: 'together', threshold: 1 },
+  { key: 'every-storm-sealed', title: 'Every Storm Sealed', description: 'Clear six stages in one run.', stat: 'streak', threshold: 6 },
+  { key: 'second-wind', title: 'Second Wind', description: 'Take a continue.', stat: 'continues', threshold: 1 },
+  { key: 'into-the-squall', title: 'Into the Squall', description: 'Reach stage 3.', stat: 'stage', threshold: 3 },
+  { key: 'eye-of-the-storm', title: 'Eye of the Storm', description: 'Reach stage 6.', stat: 'stage', threshold: 6 },
 ];
 
-/** Given a stat key just bumped to `value`, and the set of achievement ids already unlocked,
- *  return the achievement defs newly crossed (in catalogue order). */
-export function newlyUnlocked(key, value, already) {
-  const out = [];
-  for (const a of ACHIEVEMENTS) {
-    if (a.stat !== key) continue;
-    if (already.has(a.id)) continue;
-    if (value >= a.threshold) out.push(a);
-  }
-  return out;
+/** The achievements `save` has earned that are not yet in `save.got`, in catalogue order. */
+export function newlyUnlocked(save) {
+  const level = (stat) => save.stats[stat] ?? save.best[stat] ?? 0;
+  return ACHIEVEMENTS.filter((a) => !save.got.includes(a.key) && level(a.stat) >= a.threshold);
 }

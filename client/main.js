@@ -10,6 +10,8 @@ import { keysToAction, dragToAction, GAME_KEYS } from './input.js';
 import { armAudio, playEvent, isMuted, setMuted } from './audio.js';
 import { KITES } from './lore.js';
 import { createOnline, paintRoom, addChat, callsign, setCallsign } from './online.js';
+import { createAccount } from './arcade.js';
+import { newRun, tally, matchTypeOf, resultFor } from './progress.js';
 
 const STAGE_COUNT = 6;
 const TICK_MS = 1000 / TICK_RATE;
@@ -21,6 +23,7 @@ const ctx = canvas.getContext('2d');
 const ui = {
   title: $('#title'), room: $('#room'), over: $('#over'), fly: $('#fly'), watch: $('#watch'), again: $('#again'),
   cont: $('#continue'), status: $('#status'), dash: $('#dash'), mute: $('#mute'), note: $('#note'), name: $('#callsign'),
+  acct: $('#acct'),
 };
 
 // ---------------- stages, built off the main thread ----------------
@@ -64,6 +67,9 @@ let overAt = 0;
 let stages = null; // online: the room's stages
 let lastSent = '';
 let overMsg = null;
+let match = null;     // this match on the arcade, while it is flying
+let run = null;       // this page's tally for its seat, or null when only watching
+let continued = false; // the next online start is a continue
 
 function show(next = screen) {
   screen = next;
@@ -91,6 +97,7 @@ function startOffline(mode) {
   held = seats.map(() => ({ move: 0, fire: false, dash: false }));
   bursts = [];
   overAt = 0;
+  beginMatch(mode, mode === 'watch' ? -1 : 0, 1, false, 0);
   show('playing');
   prebuild(newSeed()); // the next match's stages build while this one flies
 }
@@ -127,7 +134,12 @@ function tickOffline() {
   const r = step(view, actions);
   view = r.state;
   burstsFor(before, r.events);
-  if (isOver(view) && !overAt) overAt = view.tick;
+  if (run) tally(run, r.events);
+  if (isOver(view) && !overAt) {
+    overAt = view.tick;
+    const scores = view.pilots.map((p) => p.score);
+    endMatch({ won: view.phase === 'won', scores, stage: view.stageIndex + 1 });
+  }
   if (overAt && view.tick - overAt > TICK_RATE * 1.5 && screen === 'playing') show('over');
 }
 
@@ -194,6 +206,13 @@ const net = createOnline({
     stages = m.stages;
     seats = m.seats;
     mySeat = seats.findIndex((s) => s.kind === 'human' && s.pid === net.me);
+    const type = m.room.type;
+    // A resumed seat gets this credit's start again: its match and tally fly on.
+    const resumed = match && match.room === m.room.id;
+    if (!resumed && (type === 'watch' || mySeat >= 0)) {
+      beginMatch(type, mySeat, seats.filter((s) => s.kind === 'human').length, seats.length > 1 && (type === 'coop' || type === 'wingman'), m.offset);
+      match.room = m.room.id;
+    }
     view = null;
     bursts = [];
     lastSent = '';
@@ -205,15 +224,64 @@ const net = createOnline({
     const before = view;
     view = fromSnap(s);
     if (before) burstsFor(before, ev); else ev.forEach(playEvent);
+    if (run) tally(run, ev);
   },
-  gameover: (m) => { overMsg = m; setTimeout(() => { if (screen === 'playing') show('over'); }, 1500); },
-  continued: () => { overMsg = null; },
+  gameover: (m) => {
+    overMsg = m;
+    endMatch({ won: m.result === 'won', scores: m.scores, stage: m.stage });
+    setTimeout(() => { if (screen === 'playing') show('over'); }, 1500);
+  },
+  continued: () => { overMsg = null; continued = true; },
   chat: ({ name, text }) => addChat(name, text),
-  achievement: ({ achievement }) => note(`Achievement: ${achievement.name}`),
-  kicked: () => { net.leave(); online = false; show('title'); note('The host removed you from the room'); },
+  kicked: () => { quitMatch(); net.leave(); online = false; show('title'); note('The host removed you from the room'); },
   error: ({ error }) => { if (!/^Refused/.test(error)) note(error); },
-  lost: () => { online = false; show('title'); note('Lost the connection to the room'); },
+  lost: () => { quitMatch(); online = false; show('title'); note('Lost the connection to the room'); },
 });
+
+// ---------------- the arcade: who is flying, and each match's record ----------------
+
+const account = createAccount({ onChange: paintAccount });
+
+function paintAccount(state) {
+  if (state === 'in' && !ui.name.value) ui.name.value = account.handle;
+  ui.acct.textContent = state === 'in' ? `Flying as ${account.handle}: runs are saved to your arcade account.`
+    : state === 'out' ? 'Runs are kept in this browser.' : '';
+  if (state === 'out') {
+    const a = document.createElement('a');
+    a.href = 'https://arcade.adventurebuildr.com/';
+    a.textContent = 'Sign in on the arcade to keep them everywhere.';
+    ui.acct.append(' ', a);
+  }
+}
+
+/** A match starts: `type` is the solo/online flight, `seat` the seat this page flies (-1 watching). */
+function beginMatch(type, seat, humans, team, offset) {
+  quitMatch();
+  match = account.begin(matchTypeOf(type, humans));
+  run = seat >= 0 ? newRun({ seat, team, offset, continued }) : null;
+  match.type = type === 'watch' ? 'solo' : type;
+  match.seat = seat;
+  continued = false;
+}
+
+function endMatch({ won, scores, stage }) {
+  if (!match) return;
+  const m = match;
+  const result = resultFor({ type: m.type, won, scores, seat: Math.max(0, m.seat) });
+  const score = m.seat >= 0 ? scores[m.seat] : 0;
+  account.finish(m, { result, run, score, stage, type: m.type })
+    .then((fresh) => { if (fresh.length) note(`Achievement: ${fresh.map((a) => a.title).join(', ')}`); });
+  match = null;
+  run = null;
+}
+
+/** Leaving a match before it ends: the arcade hears it was abandoned, and the run counts for nothing. */
+function quitMatch() {
+  account.abandon(match);
+  match = null;
+  run = null;
+}
+addEventListener('pagehide', () => { quitMatch(); account.sync(true); });
 
 const nameNow = () => { const n = ui.name.value.trim(); setCallsign(n); return n || 'Guest'; };
 $('#quick').addEventListener('click', () => net.quick(nameNow()));
@@ -228,7 +296,7 @@ $('#rs-ready').addEventListener('click', () => {
   net.send({ t: 'ready', ready: !mine?.ready });
 });
 $('#rs-start').addEventListener('click', () => net.send({ t: 'start' }));
-$('#rs-leave').addEventListener('click', () => { net.leave(); online = false; show('title'); });
+$('#rs-leave').addEventListener('click', () => { quitMatch(); net.leave(); online = false; show('title'); });
 const pickType = () => net.send({ t: 'type', type: $('#rs-type').value, level: $('#rs-level').value });
 $('#rs-type').addEventListener('change', pickType);
 $('#rs-level').addEventListener('change', pickType);
@@ -284,7 +352,7 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) ui.dash.addEven
 
 function toggleMute() { setMuted(!isMuted()); paintMute(); }
 function paintMute() { ui.mute.textContent = isMuted() ? 'Sound off' : 'Sound on'; ui.mute.setAttribute('aria-pressed', String(isMuted())); }
-function home() { if (online) { net.leave(); online = false; } show('title'); }
+function home() { quitMatch(); if (online) { net.leave(); online = false; } show('title'); }
 ui.mute.addEventListener('click', toggleMute);
 ui.fly.addEventListener('click', () => startOffline('solo'));
 ui.watch.addEventListener('click', () => startOffline('watch'));
@@ -323,5 +391,6 @@ paintMute();
 fit();
 show();
 prebuild(params.get('seed') || newSeed());
+account.boot();
 if (params.get('room')) net.join(callsign() || 'Guest', params.get('room'));
 requestAnimationFrame(frame);
