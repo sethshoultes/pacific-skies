@@ -53,7 +53,7 @@ function board(b, res) {
 /** `boards` maps BOARDS' keys (score, stage) to the arcade's answer; `earned` is the achievement keys
  *  the arcade holds for this game when signed in, or the save's own when not. */
 export function dashboardHtml({ signedIn, handle, save, earned, boards }) {
-  return `<header class="top"><a class="brand" href="/">Stormglass</a><a href="/settings.html">Settings</a></header>
+  return `<header class="top"><a class="brand" href="/">Squallkite</a><a href="/settings.html">Settings</a></header>
 <h1>Flight log</h1>
 ${who(signedIn, handle)}
 <div class="panels">
